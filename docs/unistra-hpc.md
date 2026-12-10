@@ -100,7 +100,7 @@ using WormWeaver
 study_dir = generate_study(joinpath(homedir(), "Studies", "my_study.yaml"))
 ```
 
-This example creates ten simulation folders, both manifests, provenance, a jobfile, and the two account scripts under `~/Run/my_study_YYYY-MM-DD`, using the generation date. Set `append_date: false` to keep the undated name. Generation prepares files; it does not run or submit simulations. `multiwormqmc_path` records the HPC checkout's software provenance.
+This example creates ten simulation folders, both manifests, provenance, a jobfile, and the bundled Slurm scripts under `~/Run/my_study_YYYY-MM-DD`, using the generation date. Set `append_date: false` to keep the undated name. Generation prepares files; it does not run or submit simulations. `multiwormqmc_path` records the HPC checkout's software provenance.
 
 An existing output folder is rejected. To deliberately replace the entire study, including any previous simulation results:
 
@@ -114,37 +114,38 @@ Each simulation has its own `config.yaml`. The launcher selects the multiwormqmc
 
 ## 5. Prepare the batch scripts
 
-WormWeaver copies both account scripts into the study:
+WormWeaver copies these Slurm scripts into the study:
 
-| Script | Partition | Account |
-| --- | --- | --- |
-| `grant_g2026a136c.slurm` | `grant` | `g2026a136c` |
-| `grantgpu_g2026a136g.slurm` | `grantgpu` | `g2026a136g` |
+| Script | Partition | Account setting | Requested wall time |
+| --- | --- | --- | --- |
+| `grant_g2026a136c.slurm` | `grant` | `g2026a136c` | 4 days |
+| `grantgpu_g2026a136g.slurm` | `grantgpu` | `g2026a136g` | 4 days |
+| `public.slurm` | `public` | Slurm default | 1 day |
+| `publicgpu.slurm` | `publicgpu` | Slurm default | 1 day |
 
-Both bundled scripts already load GCC after all `#SBATCH` directives and before the launcher:
+All bundled scripts load GCC after the `#SBATCH` directives and before launching the jobfile:
 
 ```bash
 module load gcc/15.2.0
 # Add any setup needed to make your Julia installation available here.
-commandes=jobfile
-hpc_multilauncher $commandes
+hpc_multilauncher jobfile
 ```
 
-Check the requested nodes, memory, and wall time against your allocation. The GPU-partition template only selects the supplied partition/account; it does not request a specific GPU resource or enable GPU computation.
+`publicgpu.slurm` requests one GPU. All scripts run the simulation command configured in the study.
 
 Newly generated studies include this module command automatically. For an existing study, add it to its scripts manually or copy the updated templates; there is no need to overwrite simulation data. Regenerating a study with `overwrite=true` replaces the entire study, including script edits and results.
 
 ## 6. Submit and inspect results
 
-From the study directory on the HPC, submit **one** account script:
+From the study directory on the HPC, submit **one** launcher as an array:
 
 ```bash
 # Replace YYYY-MM-DD with the generation date shown in the summary.
 cd /home2020/home/isis/tgupta/Run/my_study_YYYY-MM-DD
-sbatch grant_g2026a136c.slurm
+sbatch --array=1-3 public.slurm
 ```
 
-Alternatively, choose `grantgpu_g2026a136g.slurm` when appropriate for that allocation. Both scripts use the same jobfile; submitting both would run the same simulations twice.
+Choose the array size for your study and allocation. All scripts use the same jobfile. [How `hpc_multilauncher` divides an array](hpc/unistra_hpcmultilauncher.md#divide-the-jobfile-into-fixed-chunks).
 
 In scratch mode, each jobfile line copies a simulation to `/scratch/job.$SLURM_JOB_ID/simN`, runs it there, and copies its non-hidden contents back. The `/scratch/job.$SLURM_JOB_ID` directory must already exist in the job environment. Use relative output filenames in `config.yaml` to write results to scratch.
 

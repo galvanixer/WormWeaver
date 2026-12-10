@@ -170,6 +170,8 @@ This example generates six simulations:
 ├── jobfile
 ├── grant_g2026a136c.slurm
 ├── grantgpu_g2026a136g.slurm
+├── public.slurm
+├── publicgpu.slurm
 ├── manifest.csv
 ├── manifest.jld2
 ├── sim1/config.yaml
@@ -433,12 +435,14 @@ jobs:
 
 `run_dir` must be the absolute location of the study on the execution machine; it defaults to the generated study directory. It does not transfer files. Modes are `direct` (default) and `scratch`. Omit `jobs`, or use `jobs: {}`, for defaults. For a Julia script launcher, use an argument list such as `[julia, /cluster/path/multiwormqmc.jl/bin/multiwormqmc.jl]`.
 
-Two account-specific templates are included, based on the HSCAnalysis launcher:
+The bundled Unistra templates use `hpc_multilauncher`:
 
 - `grant_g2026a136c.slurm`: `#SBATCH -p grant -A g2026a136c`
 - `grantgpu_g2026a136g.slurm`: `#SBATCH -p grantgpu -A g2026a136g`
+- `public.slurm` requests one exclusive node for up to 24 hours.
+- `publicgpu.slurm` requests one GPU for up to 24 hours.
 
-Both load `gcc/15.2.0` before invoking `hpc_multilauncher jobfile` and retain the original node, memory, and wall-time settings. The GPU-partition script does not add a GPU resource request or change the simulation executable. Choose the script appropriate to your allocation and submit from the generated study directory, for example `sbatch grant_g2026a136c.slurm`. The cluster must provide `hpc_multilauncher` and the configured command. Adding or removing `.slurm` files in `templates/slurm/` controls the scripts copied into future studies. WormWeaver does not submit jobs. Regenerating with `overwrite=true` replaces script edits with the bundled templates.
+All templates load `gcc/15.2.0` and run the same generated `jobfile`. Choose the script for your allocation and submit it as an array from the generated study directory, for example `sbatch --array=1-3 public.slurm` for a study with at least three simulations. The cluster must provide `hpc_multilauncher` and the configured command. Adding or removing `.slurm` files in `templates/slurm/` controls the scripts copied into future studies. WormWeaver does not submit jobs. Regenerating with `overwrite=true` replaces script edits with the bundled templates.
 
 ### Node-local scratch execution
 
