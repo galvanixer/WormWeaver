@@ -111,6 +111,16 @@ end
         @test manifest[1, "lrbhqm.estimation_method"] == "sampled"
         @test_throws ArgumentError generate_study(source)
 
+        definition["output_dir"] = "scaled"
+        definition["beta_scaling"] = Dict("kind" => "power_law", "A" => 3.0, "z" => 0.15)
+        YAML.write_file(source, definition)
+        scaled = WormWeaver.LRBHQM.generate_study(source)
+        scaled_manifest = JLD2.load(joinpath(scaled, "manifest.jld2"), "manifest")
+        @test only(scaled_manifest.beta_scaling) == "(power_law, 3.0, 0.15)"
+        @test scaled_manifest[1, "system.beta"] ≈ 3.0 * 64^0.15
+        @test scaled_manifest[1, "lrbhqm.requested_beta"] == scaled_manifest[1, "system.beta"]
+        @test scaled_manifest[1, "lrbhqm.selected_beta"] > scaled_manifest[1, "system.beta"]
+
         definition["output_dir"] = "invalid_mu"
         definition["overrides"] = Dict("model.onsite.mu" => [1.0, 1.0])
         YAML.write_file(source, definition)

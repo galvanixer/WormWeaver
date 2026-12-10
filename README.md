@@ -370,6 +370,34 @@ Each group must be a nonempty mapping of existing field paths to nonempty lists 
 
 A field can appear only once across `overrides`, `sweep`, and all correlated groups. Parent/child path overlaps, reserved manifest names, and conflicts with randomized seed fields are rejected across all of these sections. Both manifests include correlated fields using their final config values. Omit `correlated_sweeps` or use `correlated_sweeps: []` when no correlated groups are needed.
 
+### Beta scaling
+
+Both study generators accept a `beta_scaling` power law, β = A L^z. For example:
+
+```yaml
+beta_scaling:
+  kind: power_law
+  A: 3.0
+  z: 0.15
+correlated_sweeps:
+  - lattice.extent: [[64], [128], [256]]
+    observables.g1.ntau: [640, 1280, 2560]
+    observables.g2.ntau: [640, 1280, 2560]
+```
+
+The final `lattice.extent` must contain one positive integer. Use a finite,
+positive `A` and a finite `z`. The generator replaces the numeric `system.beta`
+in the template and requires the computed beta to be finite and positive.
+`overrides`, `sweep`, and `correlated_sweeps` cannot set `system.beta` or replace
+its parent `system` while scaling is active. Set `ntau` and other observables
+through the usual configuration fields.
+
+Both manifests record the computed `system.beta` alongside `lattice.extent`
+and the scaling label `(power_law, 3.0, 0.15)` in `beta_scaling`. The study YAML
+snapshot retains the scaling parameters. The LRBHQM generator uses the
+computed beta to request a unit-density crossing and records the beta selected
+for that lookup in `lrbhqm.selected_beta`.
+
 ### Replicas with random seeds
 
 ```yaml

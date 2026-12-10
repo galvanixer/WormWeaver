@@ -31,6 +31,9 @@ A named collection of unit-density crossings for one model family, selected expl
 **LRBHQM lattice size**:
 The sole linear extent of an LRBHQM chain, denoted `L` and stored as `nsites` in curated unit-density data.
 
+**Beta scaling**:
+A rule that assigns a simulation inverse temperature β to each lattice size L. A power law uses β = A L^z, where A is the prefactor and z is the exponent.
+
 **Simulation aggregate**:
 A summary of production measurements from one simulation run, retaining observable estimates and their within-run statistical uncertainties. Separate runs remain separate summaries until combined in a subsequent analysis.
 

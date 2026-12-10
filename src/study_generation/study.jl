@@ -90,6 +90,33 @@ function set_field!(config, path, value)
     node[last(parts)] = deepcopy(value)
 end
 
+"""Validate the study power law and normalize its parameters to `Float64`."""
+function parse_beta_scaling(value)
+    scaling = mapping(value, "beta_scaling")
+    Set(keys(scaling)) == Set(("kind", "A", "z")) ||
+        throw(ArgumentError("beta_scaling must contain exactly kind, A, and z"))
+    isequal(scaling["kind"], "power_law") ||
+        throw(ArgumentError("beta_scaling.kind must be power_law"))
+    A, z = scaling["A"], scaling["z"]
+    A isa Real && !(A isa Bool) && isfinite(Float64(A)) && Float64(A) > 0 ||
+        throw(ArgumentError("beta_scaling.A must be finite and positive"))
+    z isa Real && !(z isa Bool) && isfinite(Float64(z)) ||
+        throw(ArgumentError("beta_scaling.z must be finite"))
+    return (A=Float64(A), z=Float64(z) + 0.0)
+end
+
+"""Apply β = A L^z to the expanded configuration, where `lattice.extent == [L]`."""
+function apply_beta_scaling!(config, scaling)
+    extent = get_field(config, "lattice.extent")
+    extent isa AbstractVector && length(extent) == 1 &&
+        only(extent) isa Integer && !(only(extent) isa Bool) && only(extent) > 0 ||
+        throw(ArgumentError("beta_scaling requires lattice.extent to contain one positive integer"))
+    beta = scaling.A * Float64(only(extent))^scaling.z
+    isfinite(beta) && beta > 0 ||
+        throw(ArgumentError("beta_scaling produced a nonpositive or nonfinite beta for L=$(only(extent))"))
+    config["system"]["beta"] = beta
+end
+
 """
     generate_study(path; overwrite=false, validate_config=nothing) -> String
 
@@ -104,6 +131,8 @@ Ordinary sweep paths are sorted alphabetically. `correlated_sweeps` is a list
 of nonempty field mappings whose equal-length value lists advance together.
 These groups follow ordinary sweep paths in their listed order; independent
 axes form a Cartesian product, with the last axis varying fastest.
+Optional `beta_scaling` with `kind: power_law` computes `system.beta` as
+`A * L^z` from the final one-dimensional lattice extent `L`.
 `replicas` repeats each combination, randomizing
 `run.seed` by default; `randomize_seeds` selects which of the three seed fields
 to randomize. Without these options, seeds are preserved unless explicitly overridden.
@@ -122,7 +151,7 @@ function _generate_study(path::AbstractString; overwrite::Bool=false, validate_c
     source = abspath(path)
     study_text = read(source, String)
     study = mapping(YAML.load(study_text), "Study")
-    allowed = ("project", "template", "output_dir", "overrides", "sweep", "correlated_sweeps", "replicas", "randomize_seeds", "seed_generation_seed", "multiwormqmc_path", "jobs", "append_date", extra_allowed...)
+    allowed = ("project", "template", "output_dir", "overrides", "sweep", "correlated_sweeps", "beta_scaling", "replicas", "randomize_seeds", "seed_generation_seed", "multiwormqmc_path", "jobs", "append_date", extra_allowed...)
     for key in keys(study)
         key in allowed || throw(ArgumentError("Unknown study option: $key"))
     end
@@ -159,6 +188,12 @@ function _generate_study(path::AbstractString; overwrite::Bool=false, validate_c
     end
     template_text = read(template_path, String)
     template = mapping(YAML.load(template_text), "Template")
+    beta_scaling = haskey(study, "beta_scaling") ? parse_beta_scaling(study["beta_scaling"]) : nothing
+    if beta_scaling !== nothing
+        beta = get_field(template, "system.beta")
+        beta isa Real && !(beta isa Bool) ||
+            throw(ArgumentError("beta_scaling requires a numeric system.beta in the template"))
+    end
     overrides = mapping(get(study, "overrides", Dict()), "overrides")
     sweep = mapping(get(study, "sweep", Dict()), "sweep")
     correlated_sweeps = get(study, "correlated_sweeps", [])
@@ -176,6 +211,13 @@ function _generate_study(path::AbstractString; overwrite::Bool=false, validate_c
     for field in fields
         field in MANIFEST_METADATA &&
             throw(ArgumentError("Field path conflicts with manifest metadata: $field"))
+        if beta_scaling !== nothing
+            field == "beta_scaling" &&
+                throw(ArgumentError("Field path conflicts with manifest metadata: $field"))
+            (field == "system.beta" || startswith("system.beta", field * ".") ||
+             startswith(field, "system.beta.")) &&
+                throw(ArgumentError("Field $field conflicts with beta_scaling"))
+        end
     end
     for (i, field) in enumerate(fields), other in fields[i+1:end]
         field == other && throw(ArgumentError(
@@ -247,6 +289,7 @@ function _generate_study(path::AbstractString; overwrite::Bool=false, validate_c
     config_metadata = Dict{String,Any}[]
     function expand(config, index)
         if index > length(sweep_axes)
+            beta_scaling === nothing || apply_beta_scaling!(config, beta_scaling)
             for replica in 1:replicas
                 instance = deepcopy(config)
                 for field in seed_fields
@@ -293,6 +336,10 @@ function _generate_study(path::AbstractString; overwrite::Bool=false, validate_c
     )
     for field in unique(vcat(CORE_FIELDS, fields))
         manifest[!, field] = [deepcopy(get_field(config, field)) for config in configs]
+    end
+    if beta_scaling !== nothing
+        label = "(power_law, $(beta_scaling.A), $(beta_scaling.z))"
+        manifest[!, "beta_scaling"] = fill(label, length(configs))
     end
     metadata_fields = isempty(config_metadata) ? String[] : sort!(collect(keys(first(config_metadata))))
     for metadata in config_metadata

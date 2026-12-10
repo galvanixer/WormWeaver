@@ -34,6 +34,7 @@ import DataFrames
         native = JLD2.load(joinpath(output, "manifest.jld2"), "manifest")
         @test native isa DataFrames.DataFrame
         @test names(native) == names(table)
+        @test !("beta_scaling" in names(native))
         @test !("simulation_id" in names(native))
         @test !("simulation_id" in names(table))
         @test native.config_sha256 == table.config_sha256
@@ -135,6 +136,72 @@ import DataFrames
         YAML.write_file(source, Dict("output_dir" => "missing_project"))
         @test_throws ArgumentError generate_study(source)
         @test !ispath(joinpath(root, "missing_project"))
+    end
+end
+
+@testset "Beta scaling" begin
+    mktempdir() do root
+        source = joinpath(root, "study.yaml")
+        template_path = joinpath(root, "template.yaml")
+        template = Dict(
+            "system" => Dict("beta" => 768, "ensemble" => "canonical"),
+            "lattice" => Dict("extent" => [64]),
+            "observables" => Dict("g1" => Dict("ntau" => 100),
+                                  "g2" => Dict("ntau" => 100)),
+            "run" => Dict("seed" => 42),
+        )
+        YAML.write_file(template_path, template)
+        scaling = Dict("kind" => "power_law", "A" => 3, "z" => 0.15)
+        sizes = [64, 128, 256]
+        ntau = [640, 1280, 2560]
+        definition = Dict{String,Any}(
+            "append_date" => false, "project" => "LRBHQM",
+            "template" => "./template.yaml", "output_dir" => "scaled",
+            "beta_scaling" => scaling, "replicas" => 2,
+            "overrides" => Dict("system.ensemble" => "grand_canonical"),
+            "correlated_sweeps" => [Dict(
+                "lattice.extent" => [[L] for L in sizes],
+                "observables.g1.ntau" => ntau, "observables.g2.ntau" => ntau,
+            )],
+        )
+        YAML.write_file(source, definition)
+        output = generate_study(source; validate_config=config -> begin
+            @test config["system"]["beta"] ≈ 3.0 * only(config["lattice"]["extent"])^0.15
+        end)
+        native = JLD2.load(joinpath(output, "manifest.jld2"), "manifest")
+        csv = CSV.read(joinpath(output, "manifest.csv"), DataFrames.DataFrame)
+        @test native.beta_scaling == csv.beta_scaling == fill("(power_law, 3.0, 0.15)", 6)
+        @test native[!, "lattice.extent"] == [[L] for L in repeat(sizes; inner=2)]
+        @test native[!, "system.beta"] ≈ repeat(3.0 .* sizes .^ 0.15; inner=2)
+        @test native[!, "system.beta"] == csv[!, "system.beta"]
+        @test native[!, "observables.g1.ntau"] == repeat(ntau; inner=2)
+        @test native[!, "observables.g2.ntau"] == repeat(ntau; inner=2)
+        @test read(joinpath(output, "study.yaml")) == read(source)
+
+        definition["output_dir"] = "invalid"
+        for invalid in (
+            Dict("overrides" => Dict("system" => Dict("beta" => 8.0))),
+            Dict("sweep" => Dict("system.beta" => [8.0])),
+            Dict("correlated_sweeps" => [Dict("system.beta" => [8.0])]),
+            Dict("correlated_sweeps" => [Dict("lattice.extent" => [[64, 64]])]),
+            Dict("beta_scaling" => nothing),
+            Dict("beta_scaling" => merge(scaling, Dict("kind" => "other"))),
+            Dict("beta_scaling" => merge(scaling, Dict("extra" => 0))),
+            Dict("beta_scaling" => merge(scaling, Dict("A" => true))),
+            Dict("beta_scaling" => merge(scaling, Dict("A" => 0.0))),
+            Dict("beta_scaling" => merge(scaling, Dict("z" => Inf))),
+            Dict("beta_scaling" => merge(scaling, Dict("z" => 1000.0))),
+            Dict("beta_scaling" => merge(scaling, Dict("z" => -1000.0))),
+        )
+            YAML.write_file(source, merge(definition, invalid))
+            @test_throws ArgumentError generate_study(source)
+            @test !ispath(joinpath(root, "invalid"))
+        end
+        delete!(template["system"], "beta")
+        YAML.write_file(template_path, template)
+        YAML.write_file(source, definition)
+        @test_throws ArgumentError generate_study(source)
+        @test !ispath(joinpath(root, "invalid"))
     end
 end
 
